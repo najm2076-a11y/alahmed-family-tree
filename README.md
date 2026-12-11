@@ -1,2 +1,0 @@
-# alahmed-family-tree
-family
