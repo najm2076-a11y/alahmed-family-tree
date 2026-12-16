@@ -12,8 +12,91 @@ function field(p,l,type,val=''){let w=E('label',{},p);E('span',{text:l},w);let i
 function btn(p,t,fn){let b=E('button',{text:t},p);b.onclick=fn;return b}
 function login(){let p=panel(),b=p.body;clear(b);say(db?'دخول المشرف بالبريد وكلمة المرور.':'جارٍ الاتصال بخدمة تسجيل الدخول...');let em=field(b,'البريد الإلكتروني','email'),pw=field(b,'كلمة المرور','password'),a=E('div',{class:'actions'},b);let submit=btn(a,'دخول',async()=>{submit.disabled=true;try{if(!db)throw new Error('لم تجهز خدمة تسجيل الدخول بعد. حدّث الصفحة وانتظر قليلاً ثم أعد المحاولة.');say('جارٍ التحقق من بيانات الدخول...');let r=await db.auth.signInWithPassword({email:em.value.trim(),password:pw.value});if(r.error)throw r.error;if(!r.data.session)throw new Error('لم يتم إنشاء جلسة دخول. تحقق من إعدادات المصادقة في Supabase.');session=r.data.session;await verify()}catch(e){say('تعذر تسجيل الدخول: '+(e?.message||String(e)));}finally{submit.disabled=false}})}
 async function verify(){treeAdmin(false);admin=false;try{if(!session)return login();say('تم تسجيل الدخول، جارٍ التحقق من صلاحية المشرف...');let r=await db.from('family_members').select('role,display_name').eq('user_id',session.user.id).maybeSingle();if(r.error)throw new Error('تعذر قراءة صلاحية المشرف: '+r.error.message);if(!r.data){say('تم تسجيل الدخول، لكن لا يوجد سجل لهذا الحساب في family_members. UID: '+session.user.id);return}if(r.data.role!=='admin'){say('تم تسجيل الدخول، لكن صلاحية الحساب هي '+String(r.data.role)+' وليست admin. UID: '+session.user.id);return}admin=true;if(!await treeAdmin(true)){admin=false;throw new Error('تعذر تفعيل صلاحية إدارة الشجرة. حدّث الصفحة ثم أعد تسجيل الدخول.')}home(r.data.display_name||session.user.email)}catch(e){treeAdmin(false);admin=false;say('خطأ أثناء التحقق من صلاحية المشرف: '+(e?.message||String(e)))}}
-function home(name){let p=panel(),b=p.body;clear(b);say('مرحباً '+name+' — لوحة المشرف');let a=E('div',{class:'actions'},b),content=E('div',{},b);btn(a,'تصميم الموقع',()=>design(content));btn(a,'المناسبات والإعلانات',()=>events(content));btn(a,'الطباعة والاستيراد والتصدير',()=>treeTools(content));btn(a,'إدارة أعضاء العائلة',()=>members(content));btn(a,'سجل التدقيق',()=>audit(content));btn(a,'تسجيل الخروج',async()=>{await db.auth.signOut();session=null;admin=false;await treeAdmin(false);login()})}
+function home(name){let p=panel(),b=p.body;clear(b);say('مرحباً '+name+' — لوحة المشرف');let a=E('div',{class:'actions'},b),content=E('div',{},b);btn(a,'تصميم الموقع',()=>design(content));btn(a,'المناسبات والإعلانات',()=>events(content));btn(a,'الطباعة والاستيراد والتصدير',()=>treeTools(content));btn(a,'إدارة أعضاء العائلة',()=>members(content));btn(a,'إدارة المشرفين والصلاحيات',()=>assistants(content));btn(a,'سجل التدقيق',()=>audit(content));btn(a,'تسجيل الخروج',async()=>{await db.auth.signOut();session=null;admin=false;await treeAdmin(false);login()})}
 function members(b){clear(b);E('h3',{text:'إدارة أعضاء العائلة'},b);E('p',{text:'إرسال دعوة مباشرة إلى عضو جديد عبر البريد الإلكتروني. سيُنشأ حسابه بصلاحية عضو بعد إرسال الدعوة.'},b);let name=field(b,'اسم العضو','text'),email=field(b,'البريد الإلكتروني','email'),a=E('div',{class:'actions'},b);let send=btn(a,'إرسال الدعوة',async()=>{if(!admin||!session)return say('هذه العملية للمشرف فقط.');if(!name.value.trim()||!email.value.trim())return say('أدخل اسم العضو والبريد الإلكتروني.');send.disabled=true;say('جارٍ إرسال الدعوة...');try{let r=await db.functions.invoke('invite-member',{body:{name:name.value.trim(),email:email.value.trim()}});if(r.error)throw r.error;if(r.data?.error)throw new Error(r.data.error);if(!r.data?.success)throw new Error('لم يصل تأكيد نجاح الدعوة.');say(r.data.message||'تم إرسال الدعوة بنجاح.');name.value='';email.value=''}catch(e){say('تعذر إرسال الدعوة: '+(e?.message||String(e)))}finally{send.disabled=false}});E('p',{text:'تأكد من صحة البريد الإلكتروني؛ ستصل رسالة الدعوة إلى هذا العنوان.'},b)}
+
+
+async function assistants(b){
+ clear(b);
+ E('h3',{text:'إدارة المشرفين المساعدين والصلاحيات'},b);
+ E('p',{text:'يمكن للمشرف الرئيسي فقط ترقية الأعضاء المعتمدين إلى مشرفين مساعدين، وتحديد صلاحيات مستقلة لكل مساعد.'},b);
+ const add=E('div',{class:'actions'},b);
+ const memberSelect=E('select',{},add);
+ const promote=btn(add,'ترقية العضو المحدد',async()=>{
+  const id=memberSelect.value;
+  if(!admin||!session)return say('هذه العملية للمشرف الرئيسي فقط.');
+  if(!id)return say('لا يوجد عضو متاح للترقية.');
+  promote.disabled=true;
+  try{
+   const r=await db.rpc('admin_set_assistant_role',{p_target_user_id:id,p_make_assistant:true});
+   if(r.error)throw r.error;
+   say('تمت ترقية العضو إلى مشرف مساعد. يمكنك الآن تحديد صلاحياته.');
+   await load();
+  }catch(e){say('تعذرت ترقية العضو: '+(e?.message||String(e)))}
+  finally{promote.disabled=false}
+ });
+ const list=E('div',{},b);
+ async function load(){
+  clear(list);memberSelect.replaceChildren();
+  if(!admin||!session)return say('هذه الصفحة للمشرف الرئيسي فقط.');
+  say('جارٍ تحميل الأعضاء والصلاحيات...');
+  const [mr,pr]=await Promise.all([
+   db.from('family_members').select('user_id,display_name,role').order('display_name'),
+   db.from('family_permissions').select('permission_key,permission_name').order('permission_key')
+  ]);
+  if(mr.error)return say('تعذر تحميل الأعضاء: '+mr.error.message);
+  if(pr.error)return say('تعذر تحميل قائمة الصلاحيات: '+pr.error.message);
+  const viewers=(mr.data||[]).filter(x=>x.role==='viewer');
+  E('option',{value:'',text:viewers.length?'اختر عضواً لترقيته':'لا يوجد أعضاء عاديون متاحون'},memberSelect);
+  viewers.forEach(x=>E('option',{value:x.user_id,text:(x.display_name||'عضو بدون اسم')+' — '+x.user_id.slice(0,8)},memberSelect));
+  promote.disabled=!viewers.length;
+  const assistantsList=(mr.data||[]).filter(x=>x.role==='assistant');
+  if(!assistantsList.length){E('p',{text:'لا يوجد مشرفون مساعدون حالياً. اختر عضواً معتمداً من القائمة أعلاه لترقيته.'},list);say('تم تحميل البيانات.');return}
+  for(const person of assistantsList){
+   const section=E('section',{class:'item'},list),inner=E('div',{},section);
+   E('b',{text:person.display_name||'مشرف مساعد بدون اسم'},inner);
+   E('small',{text:'UID: '+person.user_id},inner);
+   const demote=btn(section,'إعادة إلى عضو عادي',async()=>{
+    if(!confirm('هل تريد إلغاء صفة المشرف المساعد لهذا العضو؟'))return;
+    demote.disabled=true;
+    try{
+     const r=await db.rpc('admin_set_assistant_role',{p_target_user_id:person.user_id,p_make_assistant:false});
+     if(r.error)throw r.error;
+     say('تمت إعادة العضو إلى عضو عادي.');
+     await load();
+    }catch(e){say('تعذر تغيير الدور: '+(e?.message||String(e)))}
+    finally{demote.disabled=false}
+   });
+   const [gr]=await Promise.all([
+    db.from('family_member_permissions').select('permission_key,is_enabled').eq('user_id',person.user_id)
+   ]);
+   if(gr.error){E('p',{text:'تعذر تحميل صلاحيات هذا المساعد: '+gr.error.message},inner);continue}
+   const enabled=new Map((gr.data||[]).map(x=>[x.permission_key,x.is_enabled]));
+   const grid=E('div',{class:'grid'},inner);
+   for(const perm of pr.data){
+    const label=E('label',{},grid);
+    const cb=E('input',{type:'checkbox'},label);
+    cb.checked=enabled.get(perm.permission_key)===true;
+    E('span',{text:perm.permission_name},label);
+    cb.onchange=async()=>{
+     cb.disabled=true;
+     try{
+      const r=await db.rpc('admin_set_member_permission',{
+       p_target_user_id:person.user_id,
+       p_permission_key:perm.permission_key,
+       p_enabled:cb.checked
+      });
+      if(r.error)throw r.error;
+      say('تم تحديث صلاحية '+perm.permission_name+' للمشرف '+(person.display_name||'المساعد')+'.');
+     }catch(e){cb.checked=!cb.checked;say('تعذر تحديث الصلاحية: '+(e?.message||String(e)))}
+     finally{cb.disabled=false}
+    };
+   }
+  }
+  say('تم تحميل '+assistantsList.length+' مشرف مساعد. يمكنك تشغيل أو إيقاف كل صلاحية بشكل مستقل.');
+ }
+ await load();
+}
 
 async function audit(b){clear(b);E('h3',{text:'سجل تدقيق عمليات العائلة'},b);E('p',{text:'يعرض هذا السجل التغييرات المسجلة على الأعضاء وصلاحياتهم. القراءة متاحة للمشرف الرئيسي فقط.'},b);let a=E('div',{class:'actions'},b);btn(a,'تحديث السجل',()=>load());let list=E('div',{},b);async function load(){clear(list);if(!admin||!session)return say('هذه الصفحة للمشرف الرئيسي فقط.');say('جارٍ تحميل سجل التدقيق...');let r=await db.from('family_audit_log').select('id,actor_user_id,target_user_id,entity_table,action,details,created_at').order('created_at',{ascending:false}).limit(200);if(r.error){say('تعذر تحميل سجل التدقيق: '+r.error.message);return}if(!r.data.length){E('p',{text:'لا توجد عمليات مسجلة حتى الآن.'},list);say('تم فحص السجل.');return}r.data.forEach(x=>{let it=E('div',{class:'item'},list),left=E('div',{},it);E('b',{text:x.action+' — '+x.entity_table},left);E('small',{text:'المنفذ: '+(x.actor_user_id||'غير محدد')+' | المستهدف: '+(x.target_user_id||'غير محدد')+' | '+new Date(x.created_at).toLocaleString('ar-SA')},left);E('pre',{text:JSON.stringify(x.details||{},null,2)},left)});say('تم تحميل '+r.data.length+' عملية.');}await load()}
 function treeTools(b){clear(b);E('h3',{text:'الطباعة والاستيراد والتصدير'},b);E('p',{text:'هذه الأدوات متاحة للمشرف فقط. استخدم التصدير للاحتفاظ بنسخة احتياطية قبل استيراد ملف جديد.'},b);let a=E('div',{class:'actions'},b);btn(a,'طباعة الشجرة A4',()=>{if(!admin)return say('هذه الأداة للمشرف فقط.');if(!window.__familyTreeAdminActions)return say('حدّث الصفحة ثم أعد المحاولة.');window.__familyTreeAdminActions.print()});btn(a,'استيراد وتصدير الشجرة',()=>{if(!admin)return say('هذه الأداة للمشرف فقط.');if(!window.__familyTreeAdminActions)return say('حدّث الصفحة ثم أعد المحاولة.');window.__familyTreeAdminActions.io()})}
